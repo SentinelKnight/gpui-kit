@@ -19,6 +19,8 @@ pub(crate) struct MenuItemElement {
     disabled: bool,
     danger: bool,
     selected: bool,
+    /// Whether the item paints the highlight when hovered or selected.
+    highlight: bool,
     checked: Option<bool>,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
@@ -38,6 +40,7 @@ impl MenuItemElement {
             disabled: false,
             danger: false,
             selected: false,
+            highlight: true,
             checked: None,
             on_click: None,
             on_hover: None,
@@ -48,6 +51,13 @@ impl MenuItemElement {
     /// Set ListItem as the selected item style.
     pub(crate) fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Paint no highlight when hovered or selected: the item's content
+    /// draws its own selected state.
+    pub(crate) fn highlight(mut self, highlight: bool) -> Self {
+        self.highlight = highlight;
         self
     }
 
@@ -171,9 +181,11 @@ impl RenderOnce for MenuItemElement {
                 // element before registering its group, and that fallback keeps
                 // the pointer's item lit after a key moves the highlight away.
                 this.when(self.danger, |this| this.text_color(cx.theme().danger))
-                    .hover(|this| this.bg(highlight_bg).text_color(highlight_fg))
-                    .when(self.selected, |this| {
-                        this.bg(highlight_bg).text_color(highlight_fg)
+                    .when(self.highlight, |this| {
+                        this.hover(|this| this.bg(highlight_bg).text_color(highlight_fg))
+                            .when(self.selected, |this| {
+                                this.bg(highlight_bg).text_color(highlight_fg)
+                            })
                     })
                     .when_some(self.on_click, |this, on_click| {
                         this.on_mouse_down(MouseButton::Left, move |_, _, cx| {

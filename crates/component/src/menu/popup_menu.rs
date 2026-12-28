@@ -63,8 +63,14 @@ pub enum PopupMenuItem {
         disabled: bool,
         checked: bool,
         action: Option<Box<dyn Action>>,
-        render: Box<dyn Fn(&mut Window, &mut App) -> AnyElement + 'static>,
+        /// Renders the item; the argument is whether the item is selected.
+        render: Box<dyn Fn(bool, &mut Window, &mut App) -> AnyElement + 'static>,
+        /// The element draws its own selected state, so the menu paints no
+        /// highlight behind it ([`PopupMenuItem::element_with_selection`]).
+        draws_selection: bool,
         handler: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+        on_select_left: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+        on_select_right: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     },
     /// A submenu item that opens another popup menu.
     Submenu {
@@ -105,9 +111,66 @@ impl PopupMenuItem {
             disabled: false,
             checked: false,
             action: None,
-            render: Box::new(move |window, cx| builder(window, cx).into_any_element()),
+            render: Box::new(move |_, window, cx| builder(window, cx).into_any_element()),
+            draws_selection: false,
             handler: None,
+            on_select_left: None,
+            on_select_right: None,
         }
+    }
+
+    /// Create a new menu item with custom element render that draws its own
+    /// selected state, such as a row of color tags with a focus ring on one
+    /// of them. `builder` gets whether the item is selected (by the pointer
+    /// or the keyboard); the menu paints no highlight behind the item.
+    ///
+    /// Combine it with [`PopupMenuItem::on_select_left`] and
+    /// [`PopupMenuItem::on_select_right`] to move within the item with the
+    /// arrow keys.
+    #[inline]
+    pub fn element_with_selection<F, E>(builder: F) -> Self
+    where
+        F: Fn(bool, &mut Window, &mut App) -> E + 'static,
+        E: IntoElement,
+    {
+        let mut item = Self::element(|_, _| div());
+        if let PopupMenuItem::ElementItem {
+            render,
+            draws_selection,
+            ..
+        } = &mut item
+        {
+            *render = Box::new(move |selected, window, cx| {
+                builder(selected, window, cx).into_any_element()
+            });
+            *draws_selection = true;
+        }
+        item
+    }
+
+    /// Handle the Left arrow key while this item is selected, instead of
+    /// the menu. The menu redraws after `handler` runs.
+    ///
+    /// Only works for [`PopupMenuItem::ElementItem`].
+    pub fn on_select_left(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        if let PopupMenuItem::ElementItem { on_select_left, .. } = &mut self {
+            *on_select_left = Some(Rc::new(handler));
+        }
+        self
+    }
+
+    /// Handle the Right arrow key while this item is selected, instead of
+    /// the menu. The menu redraws after `handler` runs.
+    ///
+    /// Only works for [`PopupMenuItem::ElementItem`].
+    pub fn on_select_right(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        if let PopupMenuItem::ElementItem {
+            on_select_right, ..
+        } = &mut self
+        {
+            *on_select_right = Some(Rc::new(handler));
+        }
+        self
     }
 
     /// Create a new submenu item that opens another popup menu.
@@ -1103,6 +1166,9 @@ impl PopupMenu {
     }
 
     fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
+        if self.run_selected_item_arrow(Side::Left, window, cx) {
+            return;
+        }
         let handled = if matches!(self.submenu_anchor.0, Anchor::TopLeft | Anchor::BottomLeft) {
             self._unselect_submenu(window, cx)
         } else {
@@ -1124,6 +1190,9 @@ impl PopupMenu {
     }
 
     fn select_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
+        if self.run_selected_item_arrow(Side::Right, window, cx) {
+            return;
+        }
         let handled = if matches!(self.submenu_anchor.0, Anchor::TopLeft | Anchor::BottomLeft) {
             self._select_submenu(window, cx)
         } else {
@@ -1142,6 +1211,37 @@ impl PopupMenu {
         if self.parent_menu.is_none() {
             cx.propagate();
         }
+    }
+
+    /// Run the selected item's own Left or Right handler
+    /// ([`PopupMenuItem::on_select_left`]); returns whether it had one.
+    fn run_selected_item_arrow(
+        &mut self,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(PopupMenuItem::ElementItem {
+            on_select_left,
+            on_select_right,
+            disabled: false,
+            ..
+        }) = self.selected_index.and_then(|ix| self.menu_items.get(ix))
+        else {
+            return false;
+        };
+        let handler = if side.is_left() {
+            on_select_left
+        } else {
+            on_select_right
+        };
+        let Some(handler) = handler.clone() else {
+            return false;
+        };
+        cx.stop_propagation();
+        handler(window, cx);
+        cx.notify();
+        true
     }
 
     fn _select_submenu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1457,8 +1557,10 @@ impl PopupMenu {
                 render,
                 icon,
                 disabled,
+                draws_selection,
                 ..
             } => this
+                .highlight(!draws_selection)
                 .when(!disabled, |this| {
                     this.on_click(cx.listener(move |this, event, window, cx| {
                         this.on_click(ix, event, window, cx)
@@ -1479,7 +1581,7 @@ impl PopupMenu {
                             window,
                             cx,
                         ))
-                        .child((render)(window, cx))
+                        .child((render)(selected, window, cx))
                         .children(right_check_icon.map(|icon| icon.ms(rems(0.75), cx))),
                 ),
             PopupMenuItem::Item {
@@ -1861,6 +1963,63 @@ mod tests {
             panic!("expected the original mouse click");
         };
         assert_eq!(event.up.click_count, 2);
+    }
+
+    #[gpui::test]
+    fn element_with_selection_draws_its_selection_and_takes_the_arrows(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::cell::{Cell, RefCell};
+
+        cx.update(crate::init);
+        let selected = Rc::new(Cell::new(false));
+        let arrows = Rc::new(RefCell::new(Vec::new()));
+        let (menu, cx) = cx.add_window_view({
+            let selected = selected.clone();
+            let arrows = arrows.clone();
+            move |_, cx| {
+                let left = arrows.clone();
+                let right = arrows.clone();
+                PopupMenu::new(cx).item(PopupMenuItem::new("One")).item(
+                    PopupMenuItem::element_with_selection(move |is_selected, _, _| {
+                        selected.set(is_selected);
+                        div().w(px(100.)).h(px(20.))
+                    })
+                    .on_select_left(move |_, _| left.borrow_mut().push("left"))
+                    .on_select_right(move |_, _| right.borrow_mut().push("right")),
+                )
+            }
+        });
+        cx.update(|window, cx| {
+            menu.read(cx).focus_handle.clone().focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(!selected.get());
+
+        // Another item is selected: the arrows are the menu's.
+        cx.simulate_keystrokes("down right left");
+        assert!(arrows.borrow().is_empty());
+
+        cx.simulate_keystrokes("down");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(selected.get(), "the element is told it is selected");
+        cx.simulate_keystrokes("right left");
+        assert_eq!(*arrows.borrow(), ["right", "left"]);
+
+        assert!(matches!(
+            PopupMenuItem::element_with_selection(|_, _, _| div()),
+            PopupMenuItem::ElementItem {
+                draws_selection: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            PopupMenuItem::element(|_, _| div()),
+            PopupMenuItem::ElementItem {
+                draws_selection: false,
+                ..
+            }
+        ));
     }
 
     #[gpui::test]
