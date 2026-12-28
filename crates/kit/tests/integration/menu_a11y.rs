@@ -1,7 +1,10 @@
 //! What a screen reader learns about a `PopupMenu` (#4130).
 
 use crate::common;
-use gpui_kit::component::{button::Button, menu::DropdownMenu};
+use gpui_kit::component::{
+    button::Button,
+    menu::{DropdownMenu, PopupMenuItem},
+};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext as _, Context, TestAppContext, Window, actions, div, prelude::*, px, size,
@@ -125,6 +128,82 @@ fn a_menu_is_named_and_numbers_its_items_without_separators(cx: &mut TestAppCont
             window.within("submenu").find("popup-menu").label(),
             Some("Group by")
         );
+    })
+    .unwrap();
+}
+
+struct Tag;
+impl Render for Tag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(Button::new("tag").label("Tag").dropdown_menu(|menu, _, _| {
+                menu.menu("Rename", Box::new(Choose))
+                    .separator()
+                    .palette(
+                        "Color",
+                        ["Red", "Green", "Blue"].into_iter().map(|name| {
+                            PopupMenuItem::element(|_, _| div().size(px(20.)))
+                                .accessibility_label(name)
+                                .checked(name == "Green")
+                        }),
+                    )
+                    .menu("Delete", Box::new(Choose))
+            }))
+    }
+}
+
+/// A screen reader reads a palette as a group named after the palette,
+/// holding one radio item per item, and follows the highlight across it.
+/// The row is not an item of the menu, so the items around it are numbered
+/// without it.
+#[gpui_kit::test]
+fn a_palette_is_a_group_of_radio_items_that_follows_the_highlight(cx: &mut TestAppContext) {
+    if std::env::var("GPUI_A11Y_ACTIVE").as_deref() != Ok("1") {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "menu_a11y::a_palette_is_a_group_of_radio_items_that_follows_the_highlight",
+                "--nocapture",
+            ])
+            .env("GPUI_A11Y_ACTIVE", "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "accessibility check failed: {status}");
+        return;
+    }
+
+    cx.update(gpui_kit::init);
+    let (handle, _) =
+        common::open_window(cx, Some(size(px(640.), px(480.))), |_, cx| cx.new(|_| Tag));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tag", cx);
+        window.render_frame(cx);
+
+        let menu = window.within("popup-menu");
+        assert_eq!(menu.find(2usize).role(), Some(gpui_kit::Role::Group));
+        assert_eq!(menu.find(2usize).label(), Some("Color"));
+        for (ix, (name, checked)) in [("Red", false), ("Green", true), ("Blue", false)]
+            .into_iter()
+            .enumerate()
+        {
+            let item = menu.find(("item", ix));
+            assert_eq!(item.role(), Some(gpui_kit::Role::MenuItemRadio));
+            assert_eq!(item.label(), Some(name));
+            assert_eq!(item.checked(), Some(checked));
+        }
+        let item = |label: &str, position| (label.to_owned(), Some(position), Some(2));
+        assert_eq!(
+            accessible_menu_items(window),
+            [item("Rename", 0), item("Delete", 1)]
+        );
+
+        // The menu opens on its current value: the palette's.
+        assert_eq!(active_item(window).as_deref(), Some("Green"));
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(active_item(window).as_deref(), Some("Blue"));
     })
     .unwrap();
 }

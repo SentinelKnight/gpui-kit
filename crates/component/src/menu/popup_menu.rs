@@ -3067,6 +3067,34 @@ mod tests {
         );
     }
 
+    /// A palette with no items adds no row.
+    #[gpui::test]
+    fn an_empty_palette_adds_no_row(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (menu, cx) =
+            cx.add_window_view(|_, cx| PopupMenu::new(cx).palette("Color", Vec::new()));
+        menu.read_with(cx, |menu, _| {
+            assert!(menu.is_empty());
+        });
+    }
+
+    /// A palette is drawn from its own table, so a rebuilt menu must forget
+    /// it. Otherwise the item that takes its place is drawn as the old
+    /// palette and activates its old items.
+    #[gpui::test]
+    fn rebuilding_a_menu_forgets_its_palettes(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (menu, cx) = cx.add_window_view(|_, cx| {
+            PopupMenu::new(cx).palette("Color", [PopupMenuItem::element(|_, _| div())])
+        });
+        menu.update_in(cx, |menu, window, cx| {
+            menu.rebuild(window, cx, |menu, _, _| {
+                menu.menu("Plain", Box::new(CheckItem))
+            });
+            assert!(menu.palettes.is_empty());
+        });
+    }
+
     /// An element item carries an action like any other row, so it shows the
     /// action shortcut too: the custom element is its content, not a
     /// replacement for the menu item around it.
