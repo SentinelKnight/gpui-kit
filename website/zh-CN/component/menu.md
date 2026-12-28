@@ -268,7 +268,7 @@ menu.item(
 
 ### 调色板
 
-调色板是一行并排的选项，例如颜色色块。为每个选项提供名称以及是否已勾选。`render` 绘制指定索引的选项，并得知该选项是否高亮；菜单不会为整行绘制高亮，也不会在选项之间留出间距。`on_click` 接收被选中选项的索引，随后菜单关闭。
+调色板是菜单中一行并排的选项，例如颜色色块，类似 Finder 菜单中的标签颜色。提供供屏幕阅读器朗读的名称以及当前值的索引，与 `RadioGroup` 相同。`render` 绘制每个选项；菜单把它放进一个单元格，并像菜单项一样高亮该单元格。`on_change` 接收用户选择的索引，随后菜单关闭。该值是受控的：保存索引，并在下次构建菜单时传入。
 
 ```rust
 const COLORS: [(&str, u32); 3] = [("Red", 0xef4444), ("Green", 0x22c55e), ("Blue", 0x3b82f6)];
@@ -277,21 +277,19 @@ menu.menu("Rename…", Box::new(Rename))
     .separator()
     .palette(
         "Color",
-        COLORS.iter().enumerate().map(|(ix, (name, _))| (*name, ix == current)),
-        |ix, highlighted, _, cx| {
+        COLORS.map(|(name, _)| name),
+        Some(current),
+        |ix, _, _| {
             div()
                 .size_6()
                 .p_1()
-                .rounded_full()
-                .border_2()
-                .when(highlighted, |this| this.border_color(cx.theme().ring))
                 .child(div().size_full().rounded_full().bg(rgb(COLORS[ix].1)))
         },
-        move |ix, _, cx| set_color(ix, cx),
+        move |ix, _, cx| set_color(*ix, cx),
     )
 ```
 
-`↑` 和 `↓` 把整行当作一个菜单项，并高亮已勾选的选项，没有则高亮第一个。`←` 和 `→` 按选项的绘制顺序移动高亮，因此在从右到左的布局中方向随之镜像。越过最后一个选项后，它们会像在其他菜单项上一样打开或离开子菜单。指针会高亮其下方的选项。屏幕阅读器把整行读作以调色板名称命名的分组，把每个选项读作带有自身名称的单选菜单项。
+`↑` 和 `↓` 把整行当作一个菜单项，并高亮当前值，没有则高亮第一个选项；在已勾选项上打开的菜单会在它上面打开。`←` 和 `→` 按选项的绘制顺序移动高亮，因此在从右到左的布局中方向随之镜像。越过最后一个选项后，它们的行为与在其他菜单项上相同。屏幕阅读器把整行读作以调色板名称命名的分组，把每个选项读作单选菜单项。
 
 ### 键盘快捷键
 

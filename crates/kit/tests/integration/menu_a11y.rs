@@ -139,8 +139,9 @@ impl Render for Tag {
                     .separator()
                     .palette(
                         "Color",
-                        [("Red", false), ("Green", true), ("Blue", false)],
-                        |_, _, _, _| div().size(px(20.)),
+                        ["Red", "Green", "Blue"],
+                        Some(1),
+                        |_, _, _| div().size(px(20.)),
                         |_, _, _| {},
                     )
                     .menu("Delete", Box::new(Choose))
@@ -194,9 +195,7 @@ fn a_palette_is_a_group_of_radio_items_that_follows_the_highlight(cx: &mut TestA
             [item("Rename", 0), item("Delete", 1)]
         );
 
-        window.press("down", cx);
-        window.press("down", cx);
-        window.render_frame(cx);
+        // The menu opens on its current value: the palette's.
         assert_eq!(active_item(window).as_deref(), Some("Green"));
         window.press("right", cx);
         window.render_frame(cx);

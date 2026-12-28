@@ -383,33 +383,21 @@ impl Render for MenuStory {
                                         .separator()
                                         .palette(
                                             "Color",
-                                            COLORS
-                                                .iter()
-                                                .enumerate()
-                                                .map(|(ix, (name, _))| (*name, ix == color)),
-                                            |ix, highlighted, _, cx| {
-                                                div()
-                                                    .size_6()
-                                                    .p_0p5()
-                                                    .rounded_full()
-                                                    .border_2()
-                                                    .border_color(if highlighted {
-                                                        cx.theme().ring
-                                                    } else {
-                                                        gpui::transparent_black()
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .size_full()
-                                                            .rounded_full()
-                                                            .bg(rgb(COLORS[ix].1)),
-                                                    )
+                                            COLORS.map(|(name, _)| name),
+                                            Some(color),
+                                            |ix, _, _| {
+                                                div().size_6().p_1().child(
+                                                    div()
+                                                        .size_full()
+                                                        .rounded_full()
+                                                        .bg(rgb(COLORS[ix].1)),
+                                                )
                                             },
                                             move |ix, _, cx| {
                                                 view.update(cx, |story, cx| {
-                                                    story.color = ix;
+                                                    story.color = *ix;
                                                     story.message =
-                                                        format!("You picked {}", COLORS[ix].0);
+                                                        format!("You picked {}", COLORS[*ix].0);
                                                     cx.notify();
                                                 })
                                             },
