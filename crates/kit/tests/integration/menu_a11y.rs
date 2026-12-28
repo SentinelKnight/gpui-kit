@@ -132,37 +132,31 @@ fn a_menu_is_named_and_numbers_its_items_without_separators(cx: &mut TestAppCont
     .unwrap();
 }
 
-/// A menu with a palette of colors; the colors named in the field are
-/// checked.
-struct Tag(&'static [&'static str]);
+struct Tag;
 impl Render for Tag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let checked = self.0;
-        div().size_full().child(
-            Button::new("tag")
-                .label("Tag")
-                .dropdown_menu(move |menu, _, _| {
-                    menu.menu("Rename", Box::new(Choose))
-                        .separator()
-                        .palette(
-                            "Color",
-                            ["Red", "Green", "Blue"].into_iter().map(|name| {
-                                PopupMenuItem::element(|_, _| div().size(px(20.)))
-                                    .accessibility_label(name)
-                                    .checked(checked.contains(&name))
-                            }),
-                        )
-                        .menu("Delete", Box::new(Choose))
-                }),
-        )
+        div()
+            .size_full()
+            .child(Button::new("tag").label("Tag").dropdown_menu(|menu, _, _| {
+                menu.menu("Rename", Box::new(Choose))
+                    .separator()
+                    .palette(
+                        "Color",
+                        ["Red", "Green", "Blue"].into_iter().map(|name| {
+                            PopupMenuItem::element(|_, _| div().size(px(20.)))
+                                .accessibility_label(name)
+                                .checked(name == "Green")
+                        }),
+                    )
+                    .menu("Delete", Box::new(Choose))
+            }))
     }
 }
 
-/// A screen reader reads a row of choices as a group named after the row,
-/// holding one radio item per choice, and follows the highlight across it.
+/// A screen reader reads a palette as a group named after the palette,
+/// holding one radio item per item, and follows the highlight across it.
 /// The row is not an item of the menu, so the items around it are numbered
-/// without it. With more than one choice checked, the choices are checkbox
-/// items.
+/// without it.
 #[gpui_kit::test]
 fn a_palette_is_a_group_of_radio_items_that_follows_the_highlight(cx: &mut TestAppContext) {
     if std::env::var("GPUI_A11Y_ACTIVE").as_deref() != Ok("1") {
@@ -180,9 +174,8 @@ fn a_palette_is_a_group_of_radio_items_that_follows_the_highlight(cx: &mut TestA
     }
 
     cx.update(gpui_kit::init);
-    let (handle, _) = common::open_window(cx, Some(size(px(640.), px(480.))), |_, cx| {
-        cx.new(|_| Tag(&["Green"]))
-    });
+    let (handle, _) =
+        common::open_window(cx, Some(size(px(640.), px(480.))), |_, cx| cx.new(|_| Tag));
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("tag", cx);
@@ -195,10 +188,10 @@ fn a_palette_is_a_group_of_radio_items_that_follows_the_highlight(cx: &mut TestA
             .into_iter()
             .enumerate()
         {
-            let choice = menu.find(("choice", ix));
-            assert_eq!(choice.role(), Some(gpui_kit::Role::MenuItemRadio));
-            assert_eq!(choice.label(), Some(name));
-            assert_eq!(choice.checked(), Some(checked));
+            let item = menu.find(("item", ix));
+            assert_eq!(item.role(), Some(gpui_kit::Role::MenuItemRadio));
+            assert_eq!(item.label(), Some(name));
+            assert_eq!(item.checked(), Some(checked));
         }
         let item = |label: &str, position| (label.to_owned(), Some(position), Some(2));
         assert_eq!(
@@ -211,18 +204,6 @@ fn a_palette_is_a_group_of_radio_items_that_follows_the_highlight(cx: &mut TestA
         window.press("right", cx);
         window.render_frame(cx);
         assert_eq!(active_item(window).as_deref(), Some("Blue"));
-    })
-    .unwrap();
-
-    let (handle, _) = common::open_window(cx, Some(size(px(640.), px(480.))), |_, cx| {
-        cx.new(|_| Tag(&["Red", "Blue"]))
-    });
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("tag", cx);
-        window.render_frame(cx);
-        let role = window.within("popup-menu").find(("choice", 0usize)).role();
-        assert_eq!(role, Some(gpui_kit::Role::MenuItemCheckBox));
     })
     .unwrap();
 }

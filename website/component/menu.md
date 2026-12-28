@@ -294,8 +294,7 @@ A palette is a row of items side by side in a menu, such as color swatches,
 like the tag colors in a Finder menu. Each item is a `PopupMenuItem::element`
 with its own `accessibility_label`, `checked`, `disabled`, and `on_click` or
 `action`, as on any row. The element draws the item, including its checked
-state; the menu puts it in a cell and highlights the cell like a row. Other
-kinds of item are skipped.
+state; the menu puts it in a cell and highlights the cell like a row.
 
 ```rust
 const COLORS: [(&str, u32); 3] = [("Red", 0xef4444), ("Green", 0x22c55e), ("Blue", 0x3b82f6)];
@@ -318,9 +317,9 @@ The row is one stop for `↑` and `↓`, which highlight its checked item, or it
 first enabled one; a menu that opens on its checked item opens on it. `←` and
 `→` move the highlight across the enabled items in the order they are drawn, so
 they follow a right-to-left layout. Past the last item, they do what they do on
-any row. Typing the start of the palette's name selects the row. A screen reader
-reads the row as a group with the palette's name, and each item as a radio item,
-or as a checkbox item when more than one is checked.
+any row. The pointer highlights the enabled item under it. Typing the start of
+the palette's name selects the row. A palette picks one value: a screen reader
+reads the row as a group with the palette's name, and each item as a radio item.
 
 ### Keyboard Shortcuts
 

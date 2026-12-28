@@ -1968,16 +1968,16 @@ fn open_colors_with(
     (handle.into(), picked, passed_right)
 }
 
-/// Which choices of the menu's row of colors are highlighted.
+/// Which items of the menu's palette of colors are highlighted.
 fn highlighted_colors(window: &mut Window) -> Vec<bool> {
     let menu = window.within("popup-menu");
     (0..COLORS.len())
-        .map(|ix| menu.find(("choice", ix)).selected() == Some(true))
+        .map(|ix| menu.find(("item", ix)).selected() == Some(true))
         .collect()
 }
 
-/// The keyboard reaches a row of choices as one row, then Left and Right move
-/// across it and Enter picks the choice they reached.
+/// The keyboard reaches a palette as one row, then Left and Right move across
+/// it and Enter activates the item they reached.
 #[gpui_kit::test]
 fn the_arrow_keys_move_across_a_palette_and_enter_picks(cx: &mut TestAppContext) {
     let (handle, picked, _) = open_colors(cx, None);
@@ -2023,26 +2023,22 @@ fn a_menu_opens_on_its_palette_value_and_the_keyboard_returns_to_it(cx: &mut Tes
     .unwrap();
 }
 
-/// The pointer highlights the choice under it. Back on the row away from the
-/// choices, it finds the current value highlighted, as the keyboard does, not
-/// a choice the highlight was on before. A click picks a choice and closes
-/// the menu.
+/// The pointer highlights the item under it. Away from the items, on the
+/// row's padding, it leaves no item selected, as away from any row, so Enter
+/// cannot activate an item the pointer has left. A click activates an item
+/// and closes the menu.
 #[gpui_kit::test]
-fn the_pointer_highlights_and_a_click_picks_a_palette_choice(cx: &mut TestAppContext) {
+fn the_pointer_highlights_and_a_click_picks_a_palette_item(cx: &mut TestAppContext) {
     let (handle, picked, _) = open_colors(cx, Some(2));
     cx.update_window(handle, |_, window, cx| {
-        window.within("popup-menu").hover(("choice", 3usize), cx);
+        window.within("popup-menu").hover(("item", 3usize), cx);
         assert_eq!(highlighted_colors(window), [false, false, false, true]);
 
-        window.within("popup-menu").hover(0usize, cx);
         let row = window.within("popup-menu").find(1usize).bounds();
-        let last = window
-            .within("popup-menu")
-            .find(("choice", 3usize))
-            .bounds();
+        let last = window.within("popup-menu").find(("item", 3usize)).bounds();
         assert!(
             last.right() + px(4.) < row.right(),
-            "the row has room past its choices"
+            "the row has room past its items"
         );
         window.dispatch_event(
             MouseMoveEvent {
@@ -2054,10 +2050,9 @@ fn the_pointer_highlights_and_a_click_picks_a_palette_choice(cx: &mut TestAppCon
             cx,
         );
         window.render_frame(cx);
-        assert_eq!(highlighted_colors(window), [false, false, true, false]);
-        assert_eq!(picked.get(), None);
+        assert_eq!(highlighted_colors(window), [false; 4]);
 
-        window.within("popup-menu").click(("choice", 1usize), cx);
+        window.within("popup-menu").click(("item", 1usize), cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -2069,10 +2064,10 @@ fn the_pointer_highlights_and_a_click_picks_a_palette_choice(cx: &mut TestAppCon
     .unwrap();
 }
 
-/// A disabled choice is passed over by Left and Right, and the pointer does
-/// not highlight it.
+/// A disabled item is passed over by Left and Right. The pointer on it
+/// leaves no item selected, as on a disabled row, so Enter activates nothing.
 #[gpui_kit::test]
-fn a_disabled_palette_choice_is_passed_over(cx: &mut TestAppContext) {
+fn a_disabled_palette_item_is_passed_over(cx: &mut TestAppContext) {
     let (handle, picked, _) = open_colors_with(cx, Some(0), Some(1));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -2081,15 +2076,15 @@ fn a_disabled_palette_choice_is_passed_over(cx: &mut TestAppContext) {
         window.press("left", cx);
         assert_eq!(highlighted_colors(window), [true, false, false, false]);
 
-        window.within("popup-menu").hover(("choice", 1usize), cx);
-        assert_eq!(highlighted_colors(window), [true, false, false, false]);
+        window.within("popup-menu").hover(("item", 1usize), cx);
+        assert_eq!(highlighted_colors(window), [false; 4]);
     })
     .unwrap();
     press_context_menu_key(handle, "enter", cx);
-    assert_eq!(picked.get(), Some(0));
+    assert_eq!(picked.get(), None);
 }
 
-/// Right to left, the choices are drawn from the right, so Left moves to the
+/// Right to left, the items are drawn from the right, so Left moves to the
 /// next one.
 #[gpui_kit::test]
 fn left_and_right_follow_a_right_to_left_palette(cx: &mut TestAppContext) {
@@ -2107,7 +2102,7 @@ fn left_and_right_follow_a_right_to_left_palette(cx: &mut TestAppContext) {
     assert_eq!(picked.get(), Some(2));
 }
 
-/// Past the first choice of a row in a submenu, Left goes back to the parent
+/// Past the first item of a palette in a submenu, Left goes back to the parent
 /// menu, as from any other row of the submenu.
 #[gpui_kit::test]
 fn left_past_a_submenu_palette_returns_to_the_parent(cx: &mut TestAppContext) {
@@ -2121,7 +2116,7 @@ fn left_past_a_submenu_palette_returns_to_the_parent(cx: &mut TestAppContext) {
         let highlighted = |window: &mut Window| {
             let menu = window.within("submenu");
             (0..COLORS.len())
-                .map(|ix| menu.find(("choice", ix)).selected() == Some(true))
+                .map(|ix| menu.find(("item", ix)).selected() == Some(true))
                 .collect::<Vec<_>>()
         };
         assert_eq!(highlighted(window), [true, false, false, false]);
@@ -2138,10 +2133,10 @@ fn left_past_a_submenu_palette_returns_to_the_parent(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-/// Right moves within a row of choices, and past its last choice goes on as
+/// Right moves within a palette, and past its last item goes on as
 /// from any other row: from a menu of the menu bar, to the next menu.
 #[gpui_kit::test]
-fn right_past_the_last_palette_choice_goes_on(cx: &mut TestAppContext) {
+fn right_past_the_last_palette_item_goes_on(cx: &mut TestAppContext) {
     let (handle, _, passed_right) = open_colors(cx, Some(2));
     cx.update_window(handle, |_, window, cx| {
         window.press("right", cx);
@@ -2150,7 +2145,7 @@ fn right_past_the_last_palette_choice_goes_on(cx: &mut TestAppContext) {
 
         window.press("right", cx);
         assert_eq!(highlighted_colors(window), [false, false, false, true]);
-        assert!(passed_right.get(), "Right went on past the last choice");
+        assert!(passed_right.get(), "Right went on past the last item");
     })
     .unwrap();
 }

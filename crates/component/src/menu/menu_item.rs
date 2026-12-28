@@ -19,8 +19,8 @@ pub(crate) struct MenuItemElement {
     disabled: bool,
     danger: bool,
     selected: bool,
-    /// Whether the row lights up under the pointer. A row of choices lights
-    /// up the choice instead.
+    /// Whether the row lights up under the pointer. A palette lights up the
+    /// item under the pointer instead.
     hover_band: bool,
     checked: Option<bool>,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
