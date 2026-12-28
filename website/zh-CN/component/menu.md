@@ -266,6 +266,29 @@ menu.item(
 )
 ```
 
+### 调色板
+
+调色板是菜单中一行并排的菜单项，例如颜色色块，类似 Finder 菜单中的标签颜色。每一项都是一个 `PopupMenuItem::element`，与普通菜单项一样设置 `accessibility_label`、`checked`、`disabled` 以及 `on_click` 或 `action`。元素负责绘制该项及其勾选和禁用状态；菜单把它放进一个单元格，像菜单项一样高亮该单元格，不绘制图标或快捷键。所有项必须放得下一行。调色板名称不会被绘制：它供屏幕阅读器和键入查找使用。
+
+```rust
+const COLORS: [(&str, u32); 3] = [("Red", 0xef4444), ("Green", 0x22c55e), ("Blue", 0x3b82f6)];
+
+menu.menu("Rename…", Box::new(Rename))
+    .separator()
+    .palette(
+        "Color",
+        COLORS.iter().enumerate().map(|(ix, &(name, value))| {
+            let checked = ix == current;
+            PopupMenuItem::element(move |_, _| swatch(value, checked))
+                .accessibility_label(name)
+                .checked(checked)
+                .on_click(move |_, _, cx| set_color(ix, cx))
+        }),
+    )
+```
+
+`↑` 和 `↓` 把整行当作一个菜单项，并高亮已勾选且可用的项，没有则高亮第一个可用的项；设置为在已勾选项上打开的菜单，也会在调色板的已勾选项上打开。`←` 和 `→` 按绘制顺序在可用的项之间移动高亮，因此在从右到左的布局中方向随之镜像。越过行的任一端后，它们的行为与在其他菜单项上相同。指针高亮其下方可用的项。`Enter`、`Space` 或点击会激活高亮的项并关闭菜单。键入调色板名称的开头会选中该行。调色板只选择一个值：屏幕阅读器把整行读作以调色板名称命名的分组，把每一项读作单选菜单项。
+
 ### 键盘快捷键
 
 ```rust
@@ -491,7 +514,7 @@ Button::new("settings")
 | --- | --- |
 | `↑` / `↓` | 在菜单项之间移动 |
 | `Home` / `End` | 移到第一个或最后一个菜单项 |
-| `←` / `→` | 在子菜单之间移动 |
+| `←` / `→` | 在调色板的选项和子菜单之间移动 |
 | `Enter` / `Space` | 激活当前菜单项 |
 | `Escape` | 关闭菜单 |
 | `Tab` | 关闭菜单并聚焦下一个元素 |

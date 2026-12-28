@@ -29,6 +29,14 @@ const FRUITS: [&str; 8] = [
     "Mango",
 ];
 
+const COLORS: [(&str, u32); 5] = [
+    ("Red", 0xef4444),
+    ("Orange", 0xf97316),
+    ("Green", 0x22c55e),
+    ("Blue", 0x3b82f6),
+    ("Purple", 0xa855f7),
+];
+
 actions!(menu_story, [Copy, Paste, Cut, SearchAll, ToggleCheck]);
 
 const CONTEXT: &str = "menu_story";
@@ -57,6 +65,7 @@ pub fn init(cx: &mut App) {
 pub struct MenuStory {
     check_side: Option<Side>,
     picked_fruit: usize,
+    color: usize,
     message: String,
 }
 
@@ -83,6 +92,7 @@ impl MenuStory {
         Self {
             check_side: None,
             picked_fruit: 5,
+            color: 3,
             message: "".to_string(),
         }
     }
@@ -137,6 +147,8 @@ impl Render for MenuStory {
         let picked_fruit = self.picked_fruit;
         let view = cx.entity();
         let danger_view = view.clone();
+        let color_view = view.clone();
+        let color = self.color;
 
         v_flex()
             .key_context(CONTEXT)
@@ -359,6 +371,7 @@ impl Render for MenuStory {
                             .child("Right click to open ContextMenu")
                             .context_menu({
                                 move |this, window, cx| {
+                                    let view = color_view.clone();
                                     this.check_side(check_side.unwrap_or(Side::Left))
                                         .external_link_icon(false)
                                         .link("About", "https://github.com/longbridge/gpui-kit")
@@ -366,6 +379,37 @@ impl Render for MenuStory {
                                         .menu("Cut", Box::new(Cut))
                                         .menu("Copy", Box::new(Copy))
                                         .menu("Paste", Box::new(Paste))
+                                        .separator()
+                                        .palette(
+                                            "Color",
+                                            COLORS.iter().enumerate().map(|(ix, &(name, value))| {
+                                                let view = view.clone();
+                                                let checked = ix == color;
+                                                PopupMenuItem::element(move |_, cx| {
+                                                    div().size_6().p_1().child(
+                                                        div()
+                                                            .size_full()
+                                                            .rounded_full()
+                                                            .bg(rgb(value))
+                                                            .border_2()
+                                                            .border_color(if checked {
+                                                                cx.theme().foreground
+                                                            } else {
+                                                                gpui::transparent_black()
+                                                            }),
+                                                    )
+                                                })
+                                                .accessibility_label(name)
+                                                .checked(checked)
+                                                .on_click(move |_, _, cx| {
+                                                    view.update(cx, |story, cx| {
+                                                        story.color = ix;
+                                                        story.message = format!("You picked {name}");
+                                                        cx.notify();
+                                                    })
+                                                })
+                                            }),
+                                        )
                                         .separator()
                                         .label("This is a label")
                                         .menu_with_check(
