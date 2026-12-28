@@ -288,6 +288,40 @@ menu.item(
 )
 ```
 
+### Palette
+
+A palette is a row of items side by side in a menu, such as color swatches,
+like the tag colors in a Finder menu. Each item is a `PopupMenuItem::element`
+with its own `accessibility_label`, `checked`, `disabled`, and `on_click` or
+`action`, as on any row. The element draws the item, including its checked
+state; the menu puts it in a cell and highlights the cell like a row. Other
+kinds of item are skipped.
+
+```rust
+const COLORS: [(&str, u32); 3] = [("Red", 0xef4444), ("Green", 0x22c55e), ("Blue", 0x3b82f6)];
+
+menu.menu("Rename…", Box::new(Rename))
+    .separator()
+    .palette(
+        "Color",
+        COLORS.iter().enumerate().map(|(ix, &(name, value))| {
+            let checked = ix == current;
+            PopupMenuItem::element(move |_, _| swatch(value, checked))
+                .accessibility_label(name)
+                .checked(checked)
+                .on_click(move |_, _, cx| set_color(ix, cx))
+        }),
+    )
+```
+
+The row is one stop for `↑` and `↓`, which highlight its checked item, or its
+first enabled one; a menu that opens on its checked item opens on it. `←` and
+`→` move the highlight across the enabled items in the order they are drawn, so
+they follow a right-to-left layout. Past the last item, they do what they do on
+any row. Typing the start of the palette's name selects the row. A screen reader
+reads the row as a group with the palette's name, and each item as a radio item,
+or as a checkbox item when more than one is checked.
+
 ### Keyboard Shortcuts
 
 Menu items automatically display keyboard shortcuts if they're bound to actions:
@@ -536,7 +570,7 @@ Button::new("settings")
 | ----------------- | --------------------------------- |
 | `↑` / `↓`         | Navigate menu items               |
 | `Home` / `End`    | Go to the first or last menu item |
-| `←` / `→`         | Navigate submenus                 |
+| `←` / `→`         | Navigate a palette and submenus   |
 | `Enter` / `Space` | Activate menu item                |
 | `Escape`          | Close menu                        |
 | `Tab`             | Close menu and focus next element |
