@@ -16,7 +16,6 @@ use gpui::{
     prelude::FluentBuilder, px, rems,
 };
 use gpui::{ClickEvent, KeyDownEvent, MouseDownEvent, OwnedMenuItem, Point, Subscription, Task};
-use gpui::{MouseButton, accesskit::Toggled};
 use gpui_base::{
     Align, LayoutDirection, LogicalStyledExt as _, Placement, Positioner, TestSupportExt as _,
 };
@@ -358,24 +357,23 @@ impl PopupMenuItem {
     }
 }
 
-/// A row of choices that the arrow keys move across, added with
-/// [`PopupMenu::palette`].
+/// A row of element items side by side, added with [`PopupMenu::palette`].
 struct Palette {
-    /// Each choice's name for assistive technology.
-    names: Vec<SharedString>,
-    /// The choice that is the current value, if any.
-    selected_index: Option<usize>,
-    /// The choice that Enter picks while the row is selected.
+    items: Vec<PopupMenuItem>,
+    /// The item that Enter activates while the row is selected.
     highlighted: usize,
-    render: Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>,
-    on_change: Rc<dyn Fn(&usize, &mut Window, &mut App)>,
 }
 
 impl Palette {
-    /// Highlight the current value, else the first choice: the arrow keys
-    /// move from the current value.
+    /// Highlight the checked item, else the first enabled one: the arrow
+    /// keys move from the current value.
     fn reset_highlight(&mut self) {
-        self.highlighted = self.selected_index.unwrap_or(0);
+        let items = &self.items;
+        self.highlighted = items
+            .iter()
+            .position(PopupMenuItem::is_checked)
+            .or_else(|| items.iter().position(PopupMenuItem::is_clickable))
+            .unwrap_or(0);
     }
 }
 
@@ -406,7 +404,7 @@ pub struct PopupMenu {
     /// Indexes of the items added as options that can be checked, so an
     /// unchecked one reports its state rather than reading as a command.
     checkable: HashSet<usize>,
-    /// The rows of choices added with [`PopupMenu::palette`], by item index.
+    /// The palettes added with [`PopupMenu::palette`], by item index.
     palettes: HashMap<usize, Palette>,
 
     /// The parent menu of this menu, if this is a submenu
@@ -901,58 +899,61 @@ impl PopupMenu {
         self
     }
 
-    /// Add a palette: a row of choices side by side, such as color swatches.
+    /// Add a palette: a row of items side by side, such as color swatches.
     ///
-    /// `names` names each choice for assistive technology, and
-    /// `selected_index` is the current value, as in a `RadioGroup`. `render`
-    /// draws the choice at an index; the menu puts it in a cell that it
-    /// highlights like a row.
+    /// Each item is a [`PopupMenuItem::element`] with its own
+    /// `accessibility_label`, `checked`, `disabled`, and `on_click` or
+    /// `action`. Other kinds of item are skipped, and a palette with no
+    /// element items adds no row.
     ///
-    /// The row is one stop for Up and Down, which highlight the current
-    /// value, or the first choice. Left and Right move the highlight in the
-    /// order the choices are drawn; past the last one they do what they do on
-    /// any row. The pointer highlights the choice under it. Enter, Space or a
-    /// click calls `on_change` with the highlighted index and closes the menu.
-    /// The value is controlled: the owner stores the index and passes it the
-    /// next time it builds the menu.
+    /// The row is one stop for Up and Down, which highlight its checked item,
+    /// or its first enabled one. Left and Right move the highlight across the
+    /// enabled items in the order they are drawn; past the last one they do
+    /// what they do on any row. The pointer highlights the item under it.
+    /// Enter, Space or a click activates the highlighted item and closes the
+    /// menu. Typing the start of `label` selects the row.
     ///
-    /// A screen reader reads the row as a group named `label`, and each choice
-    /// as a radio item.
+    /// A screen reader reads the row as a group named `label`, and each item
+    /// as a radio item, or as a checkbox item when more than one is checked.
     ///
     /// ```ignore
     /// menu.palette(
     ///     "Color",
-    ///     COLORS.iter().map(|color| color.name),
-    ///     COLORS.iter().position(|color| color.id == current),
-    ///     |ix, _, _| swatch(COLORS[ix]),
-    ///     move |ix, _, cx| set_color(COLORS[*ix].id, cx),
+    ///     COLORS.iter().map(|color| {
+    ///         let checked = color.id == current;
+    ///         PopupMenuItem::element(move |_, _| swatch(color, checked))
+    ///             .accessibility_label(color.name)
+    ///             .checked(checked)
+    ///             .on_click(move |_, _, cx| set_color(color.id, cx))
+    ///     }),
     /// )
     /// ```
-    pub fn palette<R, E>(
+    pub fn palette(
         mut self,
         label: impl Into<SharedString>,
-        names: impl IntoIterator<Item = impl Into<SharedString>>,
-        selected_index: Option<usize>,
-        render: R,
-        on_change: impl Fn(&usize, &mut Window, &mut App) + 'static,
-    ) -> Self
-    where
-        R: Fn(usize, &mut Window, &mut App) -> E + 'static,
-        E: IntoElement,
-    {
+        items: impl IntoIterator<Item = PopupMenuItem>,
+    ) -> Self {
+        let items: Vec<_> = items
+            .into_iter()
+            .filter(|item| matches!(item, PopupMenuItem::ElementItem { .. }))
+            .collect();
+        if items.is_empty() {
+            return self;
+        }
+        let disabled = !items.iter().any(PopupMenuItem::is_clickable);
         let mut palette = Palette {
-            names: names.into_iter().map(Into::into).collect(),
-            selected_index,
+            items,
             highlighted: 0,
-            render: Box::new(move |ix, window, cx| render(ix, window, cx).into_any_element()),
-            on_change: Rc::new(on_change),
         };
         palette.reset_highlight();
         self.palettes.insert(self.menu_items.len(), palette);
-        // The row is a custom element row that the menu draws from the
-        // palette, so it is selected and typed to like one.
-        self.menu_items
-            .push(PopupMenuItem::element(|_, _| gpui::Empty).accessibility_label(label));
+        // The row is an element row that the menu draws from the palette, so
+        // the keyboard, the pointer and typing select it like one.
+        self.menu_items.push(
+            PopupMenuItem::element(|_, _| gpui::Empty)
+                .accessibility_label(label)
+                .disabled(disabled),
+        );
         self
     }
 
@@ -963,14 +964,14 @@ impl PopupMenu {
     }
 
     /// The first item that holds the current value: a checked item, or a
-    /// palette with a selected choice.
+    /// palette with a checked item.
     fn checked_item_index(&self) -> Option<usize> {
         self.menu_items.iter().enumerate().position(|(ix, item)| {
             item.is_checked()
                 || self
                     .palettes
                     .get(&ix)
-                    .is_some_and(|palette| palette.selected_index.is_some())
+                    .is_some_and(|palette| palette.items.iter().any(PopupMenuItem::is_checked))
         })
     }
 
@@ -1000,9 +1001,9 @@ impl PopupMenu {
         }
     }
 
-    /// Move the highlight in the selected row of choices one choice toward
-    /// `side`, as drawn. False when no row of choices is selected, or the
-    /// highlight is at that end of the row.
+    /// Move the highlight in the selected palette to the next enabled item
+    /// toward `side`, as drawn. False when no palette is selected, or no
+    /// enabled item is left on that side.
     fn move_in_palette(&mut self, side: Side, cx: &mut Context<Self>) -> bool {
         let rtl = LayoutDirection::global(cx).is_rtl();
         let Some(palette) = self
@@ -1011,17 +1012,16 @@ impl PopupMenu {
         else {
             return false;
         };
+        let items = &palette.items;
+        let enabled = |ix: &usize| items[*ix].is_clickable();
         let next = if side.is_right() != rtl {
-            palette.highlighted + 1
+            (palette.highlighted + 1..items.len()).find(enabled)
         } else {
-            match palette.highlighted.checked_sub(1) {
-                Some(next) => next,
-                None => return false,
-            }
+            (0..palette.highlighted).rev().find(enabled)
         };
-        if next >= palette.names.len() {
+        let Some(next) = next else {
             return false;
-        }
+        };
         palette.highlighted = next;
         cx.notify();
         true
@@ -1182,48 +1182,35 @@ impl PopupMenu {
     }
 
     fn activate(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(palette) = self.selected_index.and_then(|ix| self.palettes.get(&ix)) {
-            let (on_change, choice) = (palette.on_change.clone(), palette.highlighted);
-            on_change(&choice, window, cx);
-            self.dismiss(&Cancel, window, cx);
+        let Some(ix) = self.selected_index else {
+            return;
+        };
+        // A palette activates its highlighted item as a row.
+        let item = match self.palettes.get(&ix) {
+            Some(palette) => palette.items.get(palette.highlighted),
+            None => self.menu_items.get(ix),
+        };
+        if !item.is_some_and(PopupMenuItem::is_clickable) {
             return;
         }
-
-        match self.selected_index {
-            Some(index) => {
-                let item = self.menu_items.get(index);
-                if !item.is_some_and(PopupMenuItem::is_clickable) {
-                    return;
+        match item {
+            Some(
+                PopupMenuItem::Item {
+                    handler, action, ..
                 }
-                match item {
-                    Some(PopupMenuItem::Item {
-                        handler, action, ..
-                    }) => {
-                        if let Some(handler) = handler {
-                            handler(event, window, cx);
-                        } else if let Some(action) = action.as_ref() {
-                            self.dispatch_confirm_action(action, window, cx);
-                        }
-
-                        self.dismiss(&Cancel, window, cx)
-                    }
-                    Some(PopupMenuItem::ElementItem {
-                        handler, action, ..
-                    }) => {
-                        if let Some(handler) = handler {
-                            handler(event, window, cx);
-                        } else if let Some(action) = action.as_ref() {
-                            self.dispatch_confirm_action(action, window, cx);
-                        }
-                        self.dismiss(&Cancel, window, cx)
-                    }
-                    Some(PopupMenuItem::Submenu {
-                        disabled: false, ..
-                    }) => {
-                        self._select_submenu(window, cx);
-                    }
-                    _ => {}
+                | PopupMenuItem::ElementItem {
+                    handler, action, ..
+                },
+            ) => {
+                if let Some(handler) = handler {
+                    handler(event, window, cx);
+                } else if let Some(action) = action.as_ref() {
+                    self.dispatch_confirm_action(action, window, cx);
                 }
+                self.dismiss(&Cancel, window, cx)
+            }
+            Some(PopupMenuItem::Submenu { .. }) => {
+                self._select_submenu(window, cx);
             }
             _ => {}
         }
@@ -2096,10 +2083,10 @@ impl PopupMenu {
         }
     }
 
-    /// A palette row: a named group holding the choices as radio items, each
-    /// in a cell. The row has no highlight of its own: while it is selected,
-    /// the highlighted choice's cell takes the row highlight, and is the
-    /// active item for assistive technology.
+    /// A palette row: a named group of cells, each drawn like a row. The row
+    /// has no highlight of its own: while it is selected, the highlighted
+    /// item's cell takes the row highlight, and is the active item for
+    /// assistive technology.
     fn render_palette(
         &self,
         ix: usize,
@@ -2110,50 +2097,53 @@ impl PopupMenu {
         cx: &mut Context<Self>,
     ) -> MenuItemElement {
         let selected = self.selected_index == Some(ix);
-        let count = palette.names.len();
-        let item_height = self.item_height();
-        let (highlight_bg, highlight_fg) = (cx.theme().tokens.accent, cx.theme().accent_foreground);
-        let choices = palette
-            .names
+        let count = palette.items.len();
+        let role = if palette
+            .items
+            .iter()
+            .filter(|item| item.is_checked())
+            .count()
+            > 1
+        {
+            Role::MenuItemCheckBox
+        } else {
+            Role::MenuItemRadio
+        };
+        let cells = palette
+            .items
             .iter()
             .enumerate()
-            .map(|(choice, name)| {
-                let highlighted = selected && choice == palette.highlighted;
-                let checked = palette.selected_index == Some(choice);
-                div()
-                    .id(("choice", choice))
-                    .test_support()
-                    .role(Role::MenuItemRadio)
-                    .aria_label(name.clone())
-                    .aria_toggled(if checked {
-                        Toggled::True
-                    } else {
-                        Toggled::False
-                    })
-                    .aria_position_in_set(choice)
-                    .aria_size_of_set(count)
-                    .aria_selected(highlighted)
-                    .when(highlighted, |this| {
-                        this.aria_active_descendant()
-                            .bg(highlight_bg)
-                            .text_color(highlight_fg)
-                    })
+            .filter_map(|(choice, item)| {
+                let PopupMenuItem::ElementItem { render, .. } = item else {
+                    return None;
+                };
+                let clickable = item.is_clickable();
+                let cell = MenuItemElement::new(("choice", choice))
+                    .role(role)
+                    .when_some(item.a11y_label(), |cell, label| cell.aria_label(label))
+                    .position_in_set(choice + 1, count)
+                    .checked(Some(item.is_checked()))
+                    .selected(selected && choice == palette.highlighted)
+                    .disabled(!clickable)
+                    .p_0()
                     .rounded(options.radius)
-                    .on_hover(cx.listener(move |this, hovered, _, cx| {
-                        if *hovered {
-                            this.highlight_choice(ix, choice, cx);
-                        }
-                    }))
-                    // As on a row: the press must not reach what is under
-                    // the menu.
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, event, window, cx| {
-                        this.highlight_choice(ix, choice, cx);
-                        this.on_click(ix, event, window, cx);
-                    }))
-                    .child((palette.render)(choice, window, cx))
-            })
-            .collect::<Vec<_>>();
+                    .when(clickable, |cell| {
+                        cell.on_hover(cx.listener(move |this, hovered, _, cx| {
+                            if *hovered {
+                                this.highlight_choice(ix, choice, cx);
+                            }
+                        }))
+                        .on_click(cx.listener(
+                            move |this, event, window, cx| {
+                                this.highlight_choice(ix, choice, cx);
+                                this.on_click(ix, event, window, cx);
+                            },
+                        ))
+                    })
+                    .child(render(window, cx));
+                Some(cell)
+            });
+        let cells: Vec<_> = cells.collect();
 
         row.role(Role::Group)
             .hover_band(false)
@@ -2163,7 +2153,7 @@ impl PopupMenu {
                     .flex_row_dir(cx)
                     .flex_1()
                     .min_w(px(0.))
-                    .min_h(item_height)
+                    .min_h(self.item_height())
                     .items_center()
                     .gap_0p5()
                     .children(Self::render_icon(
@@ -2173,7 +2163,7 @@ impl PopupMenu {
                         window,
                         cx,
                     ))
-                    .children(choices),
+                    .children(cells),
             )
     }
 }
@@ -3079,6 +3069,28 @@ mod tests {
     /// A row of choices is drawn from its own table, so a rebuilt menu must
     /// forget it. Otherwise the item that takes its place is drawn as the old
     /// row and picks its old choices.
+    /// A palette keeps only element items, and adds no row when none is left.
+    #[gpui::test]
+    fn a_palette_holds_only_element_items(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (menu, cx) = cx.add_window_view(|_, cx| {
+            PopupMenu::new(cx)
+                .palette(
+                    "Color",
+                    [
+                        PopupMenuItem::separator(),
+                        PopupMenuItem::new("Red"),
+                        PopupMenuItem::element(|_, _| div()),
+                    ],
+                )
+                .palette("Size", [PopupMenuItem::separator()])
+        });
+        menu.read_with(cx, |menu, _| {
+            assert_eq!(menu.menu_items.len(), 1, "an empty palette adds no row");
+            assert_eq!(menu.palettes[&0].items.len(), 1);
+        });
+    }
+
     #[cfg(feature = "test-support")]
     #[gpui::test]
     fn rebuilding_a_menu_forgets_its_rows_of_choices(cx: &mut gpui::TestAppContext) {
@@ -3100,10 +3112,7 @@ mod tests {
             let menu = cx.new(|cx| {
                 PopupMenu::new(cx).palette(
                     "Color",
-                    ["Red", "Blue"],
-                    Some(0),
-                    |_, _, _| div(),
-                    |_, _, _| {},
+                    [PopupMenuItem::element(|_, _| div()).accessibility_label("Red")],
                 )
             });
             MenuHost { menu }

@@ -1895,20 +1895,25 @@ const COLORS: [&str; 4] = ["Red", "Green", "Blue", "Gray"];
 /// whether a Right reached the element around the menu's trigger.
 struct Colors {
     current: Option<usize>,
+    disabled: Option<usize>,
     picked: Rc<Cell<Option<usize>>>,
     passed_right: Rc<Cell<bool>>,
 }
 impl Render for Colors {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let current = self.current;
+        let (current, disabled) = (self.current, self.disabled);
         let picked = self.picked.clone();
         let palette = move |menu: PopupMenu, picked: Rc<Cell<Option<usize>>>| {
             menu.palette(
                 "Color",
-                COLORS,
-                current,
-                |_, _, _| div().size(px(20.)),
-                move |ix, _, _| picked.set(Some(*ix)),
+                COLORS.iter().enumerate().map(|(ix, name)| {
+                    let picked = picked.clone();
+                    PopupMenuItem::element(|_, _| div().size(px(20.)))
+                        .accessibility_label(*name)
+                        .checked(Some(ix) == current)
+                        .disabled(Some(ix) == disabled)
+                        .on_click(move |_, _, _| picked.set(Some(ix)))
+                }),
             )
         };
         let passed_right = self.passed_right.clone();
@@ -1935,12 +1940,22 @@ fn open_colors(
     cx: &mut TestAppContext,
     current: Option<usize>,
 ) -> (AnyWindowHandle, Rc<Cell<Option<usize>>>, Rc<Cell<bool>>) {
+    open_colors_with(cx, current, None)
+}
+
+/// [`open_colors`], with the color at `disabled` disabled in each row.
+fn open_colors_with(
+    cx: &mut TestAppContext,
+    current: Option<usize>,
+    disabled: Option<usize>,
+) -> (AnyWindowHandle, Rc<Cell<Option<usize>>>, Rc<Cell<bool>>) {
     cx.update(gpui_kit::init);
     let picked = Rc::new(Cell::new(None));
     let passed_right = Rc::new(Cell::new(false));
     let (handle, _) = common::open_window(cx, Some(size(px(640.), px(480.))), |_, cx| {
         cx.new(|_| Colors {
             current,
+            disabled,
             picked: picked.clone(),
             passed_right: passed_right.clone(),
         })
@@ -2008,15 +2023,15 @@ fn a_menu_opens_on_its_palette_value_and_the_keyboard_returns_to_it(cx: &mut Tes
     .unwrap();
 }
 
-/// The pointer that comes back to a palette row away from its choices finds
-/// the current value highlighted, as the keyboard does, not a choice the
-/// highlight was on before. Enter picks the choice that is drawn highlighted.
+/// The pointer highlights the choice under it. Back on the row away from the
+/// choices, it finds the current value highlighted, as the keyboard does, not
+/// a choice the highlight was on before. A click picks a choice and closes
+/// the menu.
 #[gpui_kit::test]
-fn the_pointer_returns_to_a_palette_on_its_value(cx: &mut TestAppContext) {
+fn the_pointer_highlights_and_a_click_picks_a_palette_choice(cx: &mut TestAppContext) {
     let (handle, picked, _) = open_colors(cx, Some(2));
     cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("right", cx);
+        window.within("popup-menu").hover(("choice", 3usize), cx);
         assert_eq!(highlighted_colors(window), [false, false, false, true]);
 
         window.within("popup-menu").hover(0usize, cx);
@@ -2040,10 +2055,38 @@ fn the_pointer_returns_to_a_palette_on_its_value(cx: &mut TestAppContext) {
         );
         window.render_frame(cx);
         assert_eq!(highlighted_colors(window), [false, false, true, false]);
+        assert_eq!(picked.get(), None);
+
+        window.within("popup-menu").click(("choice", 1usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(picked.get(), Some(1));
+        assert!(window.try_find("popup-menu").is_none());
+    })
+    .unwrap();
+}
+
+/// A disabled choice is passed over by Left and Right, and the pointer does
+/// not highlight it.
+#[gpui_kit::test]
+fn a_disabled_palette_choice_is_passed_over(cx: &mut TestAppContext) {
+    let (handle, picked, _) = open_colors_with(cx, Some(0), Some(1));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("right", cx);
+        assert_eq!(highlighted_colors(window), [false, false, true, false]);
+        window.press("left", cx);
+        assert_eq!(highlighted_colors(window), [true, false, false, false]);
+
+        window.within("popup-menu").hover(("choice", 1usize), cx);
+        assert_eq!(highlighted_colors(window), [true, false, false, false]);
     })
     .unwrap();
     press_context_menu_key(handle, "enter", cx);
-    assert_eq!(picked.get(), Some(2));
+    assert_eq!(picked.get(), Some(0));
 }
 
 /// Right to left, the choices are drawn from the right, so Left moves to the
@@ -2091,30 +2134,6 @@ fn left_past_a_submenu_palette_returns_to_the_parent(cx: &mut TestAppContext) {
         window.press("left", cx);
         window.render_frame(cx);
         assert_eq!(submenu(window), Some(false), "Left left the row");
-    })
-    .unwrap();
-}
-
-/// The pointer highlights the choice under it, and a click picks it and
-/// closes the menu.
-#[gpui_kit::test]
-fn the_pointer_highlights_and_a_click_picks_a_palette_choice(cx: &mut TestAppContext) {
-    let (handle, picked, _) = open_colors(cx, Some(0));
-    cx.update_window(handle, |_, window, cx| {
-        window.within("popup-menu").hover(("choice", 3usize), cx);
-        assert_eq!(highlighted_colors(window), [false, false, false, true]);
-        window.within("popup-menu").hover(("choice", 2usize), cx);
-        assert_eq!(highlighted_colors(window), [false, false, true, false]);
-        assert_eq!(picked.get(), None);
-
-        window.within("popup-menu").click(("choice", 1usize), cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(picked.get(), Some(1));
-        assert!(window.try_find("popup-menu").is_none());
     })
     .unwrap();
 }

@@ -383,24 +383,33 @@ impl Render for MenuStory {
                                         .separator()
                                         .palette(
                                             "Color",
-                                            COLORS.map(|(name, _)| name),
-                                            Some(color),
-                                            |ix, _, _| {
-                                                div().size_6().p_1().child(
-                                                    div()
-                                                        .size_full()
-                                                        .rounded_full()
-                                                        .bg(rgb(COLORS[ix].1)),
-                                                )
-                                            },
-                                            move |ix, _, cx| {
-                                                view.update(cx, |story, cx| {
-                                                    story.color = *ix;
-                                                    story.message =
-                                                        format!("You picked {}", COLORS[*ix].0);
-                                                    cx.notify();
+                                            COLORS.iter().enumerate().map(|(ix, &(name, value))| {
+                                                let view = view.clone();
+                                                let checked = ix == color;
+                                                PopupMenuItem::element(move |_, cx| {
+                                                    div().size_6().p_1().child(
+                                                        div()
+                                                            .size_full()
+                                                            .rounded_full()
+                                                            .bg(rgb(value))
+                                                            .border_2()
+                                                            .border_color(if checked {
+                                                                cx.theme().foreground
+                                                            } else {
+                                                                gpui::transparent_black()
+                                                            }),
+                                                    )
                                                 })
-                                            },
+                                                .accessibility_label(name)
+                                                .checked(checked)
+                                                .on_click(move |_, _, cx| {
+                                                    view.update(cx, |story, cx| {
+                                                        story.color = ix;
+                                                        story.message = format!("You picked {name}");
+                                                        cx.notify();
+                                                    })
+                                                })
+                                            }),
                                         )
                                         .separator()
                                         .label("This is a label")

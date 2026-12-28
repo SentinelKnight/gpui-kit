@@ -1,7 +1,10 @@
 //! What a screen reader learns about a `PopupMenu` (#4130).
 
 use crate::common;
-use gpui_kit::component::{button::Button, menu::DropdownMenu};
+use gpui_kit::component::{
+    button::Button,
+    menu::{DropdownMenu, PopupMenuItem},
+};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext as _, Context, TestAppContext, Window, actions, div, prelude::*, px, size,
@@ -129,30 +132,37 @@ fn a_menu_is_named_and_numbers_its_items_without_separators(cx: &mut TestAppCont
     .unwrap();
 }
 
-struct Tag;
+/// A menu with a palette of colors; the colors named in the field are
+/// checked.
+struct Tag(&'static [&'static str]);
 impl Render for Tag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .child(Button::new("tag").label("Tag").dropdown_menu(|menu, _, _| {
-                menu.menu("Rename", Box::new(Choose))
-                    .separator()
-                    .palette(
-                        "Color",
-                        ["Red", "Green", "Blue"],
-                        Some(1),
-                        |_, _, _| div().size(px(20.)),
-                        |_, _, _| {},
-                    )
-                    .menu("Delete", Box::new(Choose))
-            }))
+        let checked = self.0;
+        div().size_full().child(
+            Button::new("tag")
+                .label("Tag")
+                .dropdown_menu(move |menu, _, _| {
+                    menu.menu("Rename", Box::new(Choose))
+                        .separator()
+                        .palette(
+                            "Color",
+                            ["Red", "Green", "Blue"].into_iter().map(|name| {
+                                PopupMenuItem::element(|_, _| div().size(px(20.)))
+                                    .accessibility_label(name)
+                                    .checked(checked.contains(&name))
+                            }),
+                        )
+                        .menu("Delete", Box::new(Choose))
+                }),
+        )
     }
 }
 
 /// A screen reader reads a row of choices as a group named after the row,
 /// holding one radio item per choice, and follows the highlight across it.
 /// The row is not an item of the menu, so the items around it are numbered
-/// without it.
+/// without it. With more than one choice checked, the choices are checkbox
+/// items.
 #[gpui_kit::test]
 fn a_palette_is_a_group_of_radio_items_that_follows_the_highlight(cx: &mut TestAppContext) {
     if std::env::var("GPUI_A11Y_ACTIVE").as_deref() != Ok("1") {
@@ -170,8 +180,9 @@ fn a_palette_is_a_group_of_radio_items_that_follows_the_highlight(cx: &mut TestA
     }
 
     cx.update(gpui_kit::init);
-    let (handle, _) =
-        common::open_window(cx, Some(size(px(640.), px(480.))), |_, cx| cx.new(|_| Tag));
+    let (handle, _) = common::open_window(cx, Some(size(px(640.), px(480.))), |_, cx| {
+        cx.new(|_| Tag(&["Green"]))
+    });
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("tag", cx);
@@ -200,6 +211,18 @@ fn a_palette_is_a_group_of_radio_items_that_follows_the_highlight(cx: &mut TestA
         window.press("right", cx);
         window.render_frame(cx);
         assert_eq!(active_item(window).as_deref(), Some("Blue"));
+    })
+    .unwrap();
+
+    let (handle, _) = common::open_window(cx, Some(size(px(640.), px(480.))), |_, cx| {
+        cx.new(|_| Tag(&["Red", "Blue"]))
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tag", cx);
+        window.render_frame(cx);
+        let role = window.within("popup-menu").find(("choice", 0usize)).role();
+        assert_eq!(role, Some(gpui_kit::Role::MenuItemCheckBox));
     })
     .unwrap();
 }
