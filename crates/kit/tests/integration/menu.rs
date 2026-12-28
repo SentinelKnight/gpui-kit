@@ -1887,3 +1887,251 @@ fn a_menu_bar_menu_opens_afresh_after_moving_away(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+const COLORS: [&str; 4] = ["Red", "Green", "Blue", "Gray"];
+
+/// A menu with a command, a row of colors and a submenu with another row.
+/// `picked` holds the last color picked from either row, and `passed_right`
+/// whether a Right reached the element around the menu's trigger.
+struct Colors {
+    current: Option<usize>,
+    picked: Rc<Cell<Option<usize>>>,
+    passed_right: Rc<Cell<bool>>,
+}
+impl Render for Colors {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let current = self.current;
+        let picked = self.picked.clone();
+        let palette = move |menu: PopupMenu, picked: Rc<Cell<Option<usize>>>| {
+            menu.palette(
+                "Color",
+                COLORS,
+                current,
+                |_, _, _| div().size(px(20.)),
+                move |ix, _, _| picked.set(Some(*ix)),
+            )
+        };
+        let passed_right = self.passed_right.clone();
+        div()
+            .size_full()
+            .on_action(move |_: &gpui_kit::base::actions::SelectRight, _, _| passed_right.set(true))
+            .child(
+                Button::new("colors")
+                    .label("Colors")
+                    .dropdown_menu(move |menu, window, cx| {
+                        let inner = picked.clone();
+                        palette(menu.menu("Save", Box::new(Save)), picked.clone()).submenu(
+                            "More",
+                            window,
+                            cx,
+                            move |menu, _, _| palette(menu, inner.clone()),
+                        )
+                    }),
+            )
+    }
+}
+
+fn open_colors(
+    cx: &mut TestAppContext,
+    current: Option<usize>,
+) -> (AnyWindowHandle, Rc<Cell<Option<usize>>>, Rc<Cell<bool>>) {
+    cx.update(gpui_kit::init);
+    let picked = Rc::new(Cell::new(None));
+    let passed_right = Rc::new(Cell::new(false));
+    let (handle, _) = common::open_window(cx, Some(size(px(640.), px(480.))), |_, cx| {
+        cx.new(|_| Colors {
+            current,
+            picked: picked.clone(),
+            passed_right: passed_right.clone(),
+        })
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("colors", cx);
+    })
+    .unwrap();
+    (handle.into(), picked, passed_right)
+}
+
+/// Which choices of the menu's row of colors are highlighted.
+fn highlighted_colors(window: &mut Window) -> Vec<bool> {
+    let menu = window.within("popup-menu");
+    (0..COLORS.len())
+        .map(|ix| menu.find(("choice", ix)).selected() == Some(true))
+        .collect()
+}
+
+/// The keyboard reaches a row of choices as one row, then Left and Right move
+/// across it and Enter picks the choice they reached.
+#[gpui_kit::test]
+fn the_arrow_keys_move_across_a_palette_and_enter_picks(cx: &mut TestAppContext) {
+    let (handle, picked, _) = open_colors(cx, None);
+    cx.update_window(handle, |_, window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        assert_eq!(highlighted_colors(window), [true, false, false, false]);
+        assert_eq!(
+            window.within("popup-menu").find(1usize).selected(),
+            Some(false),
+            "the row draws no highlight of its own"
+        );
+        window.press("right", cx);
+        window.press("right", cx);
+        window.press("left", cx);
+        assert_eq!(highlighted_colors(window), [false, true, false, false]);
+    })
+    .unwrap();
+    press_context_menu_key(handle, "enter", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(picked.get(), Some(1));
+        assert!(window.try_find("popup-menu").is_none());
+    })
+    .unwrap();
+}
+
+/// A menu that opens on its current value opens on a palette's value, and
+/// the keyboard comes back to the value after it leaves the row, so the arrow
+/// keys move from the current value.
+#[gpui_kit::test]
+fn a_menu_opens_on_its_palette_value_and_the_keyboard_returns_to_it(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_colors(cx, Some(2));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(highlighted_colors(window), [false, false, true, false]);
+
+        window.press("right", cx);
+        window.press("up", cx);
+        window.press("down", cx);
+        assert_eq!(highlighted_colors(window), [false, false, true, false]);
+    })
+    .unwrap();
+}
+
+/// The pointer that comes back to a palette row away from its choices finds
+/// the current value highlighted, as the keyboard does, not a choice the
+/// highlight was on before. Enter picks the choice that is drawn highlighted.
+#[gpui_kit::test]
+fn the_pointer_returns_to_a_palette_on_its_value(cx: &mut TestAppContext) {
+    let (handle, picked, _) = open_colors(cx, Some(2));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("right", cx);
+        assert_eq!(highlighted_colors(window), [false, false, false, true]);
+
+        window.within("popup-menu").hover(0usize, cx);
+        let row = window.within("popup-menu").find(1usize).bounds();
+        let last = window
+            .within("popup-menu")
+            .find(("choice", 3usize))
+            .bounds();
+        assert!(
+            last.right() + px(4.) < row.right(),
+            "the row has room past its choices"
+        );
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: point(row.right() - px(2.), row.center().y),
+                pressed_button: None,
+                modifiers: Default::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+        assert_eq!(highlighted_colors(window), [false, false, true, false]);
+    })
+    .unwrap();
+    press_context_menu_key(handle, "enter", cx);
+    assert_eq!(picked.get(), Some(2));
+}
+
+/// Right to left, the choices are drawn from the right, so Left moves to the
+/// next one.
+#[gpui_kit::test]
+fn left_and_right_follow_a_right_to_left_palette(cx: &mut TestAppContext) {
+    let (handle, picked, _) = open_colors(cx, Some(1));
+    cx.update_window(handle, |_, window, cx| {
+        gpui_kit::base::LayoutDirection::set_global(gpui_kit::base::LayoutDirection::Rtl, cx);
+        window.render_frame(cx);
+        window.press("left", cx);
+        window.press("left", cx);
+        window.press("right", cx);
+        assert_eq!(highlighted_colors(window), [false, false, true, false]);
+    })
+    .unwrap();
+    press_context_menu_key(handle, "enter", cx);
+    assert_eq!(picked.get(), Some(2));
+}
+
+/// Past the first choice of a row in a submenu, Left goes back to the parent
+/// menu, as from any other row of the submenu.
+#[gpui_kit::test]
+fn left_past_a_submenu_palette_returns_to_the_parent(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_colors(cx, None);
+    cx.update_window(handle, |_, window, cx| {
+        window.press("up", cx);
+        window.press("right", cx);
+        window.render_frame(cx);
+        let submenu = |window: &mut Window| window.within("submenu").find("popup-menu").focused();
+        assert_eq!(submenu(window), Some(true));
+        let highlighted = |window: &mut Window| {
+            let menu = window.within("submenu");
+            (0..COLORS.len())
+                .map(|ix| menu.find(("choice", ix)).selected() == Some(true))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(highlighted(window), [true, false, false, false]);
+
+        window.press("right", cx);
+        window.press("left", cx);
+        assert_eq!(highlighted(window), [true, false, false, false]);
+        assert_eq!(submenu(window), Some(true), "Left moved within the row");
+
+        window.press("left", cx);
+        window.render_frame(cx);
+        assert_eq!(submenu(window), Some(false), "Left left the row");
+    })
+    .unwrap();
+}
+
+/// The pointer highlights the choice under it, and a click picks it and
+/// closes the menu.
+#[gpui_kit::test]
+fn the_pointer_highlights_and_a_click_picks_a_palette_choice(cx: &mut TestAppContext) {
+    let (handle, picked, _) = open_colors(cx, Some(0));
+    cx.update_window(handle, |_, window, cx| {
+        window.within("popup-menu").hover(("choice", 3usize), cx);
+        assert_eq!(highlighted_colors(window), [false, false, false, true]);
+        window.within("popup-menu").hover(("choice", 2usize), cx);
+        assert_eq!(highlighted_colors(window), [false, false, true, false]);
+        assert_eq!(picked.get(), None);
+
+        window.within("popup-menu").click(("choice", 1usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(picked.get(), Some(1));
+        assert!(window.try_find("popup-menu").is_none());
+    })
+    .unwrap();
+}
+
+/// Right moves within a row of choices, and past its last choice goes on as
+/// from any other row: from a menu of the menu bar, to the next menu.
+#[gpui_kit::test]
+fn right_past_the_last_palette_choice_goes_on(cx: &mut TestAppContext) {
+    let (handle, _, passed_right) = open_colors(cx, Some(2));
+    cx.update_window(handle, |_, window, cx| {
+        window.press("right", cx);
+        assert_eq!(highlighted_colors(window), [false, false, false, true]);
+        assert!(!passed_right.get(), "Right moved within the row");
+
+        window.press("right", cx);
+        assert_eq!(highlighted_colors(window), [false, false, false, true]);
+        assert!(passed_right.get(), "Right went on past the last choice");
+    })
+    .unwrap();
+}

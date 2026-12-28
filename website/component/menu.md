@@ -288,6 +288,41 @@ menu.item(
 )
 ```
 
+### Palette
+
+A palette is a row of choices side by side in a menu, such as color swatches,
+like the tag colors in a Finder menu. Give the names that a screen reader reads
+and the index of the current value, as for a `RadioGroup`. `render` draws each
+choice; the menu puts it in a cell and highlights the cell like a row.
+`on_change` gets the index the user picked, and the menu then closes. The value
+is controlled: store the index and pass it the next time you build the menu.
+
+```rust
+const COLORS: [(&str, u32); 3] = [("Red", 0xef4444), ("Green", 0x22c55e), ("Blue", 0x3b82f6)];
+
+menu.menu("Rename…", Box::new(Rename))
+    .separator()
+    .palette(
+        "Color",
+        COLORS.map(|(name, _)| name),
+        Some(current),
+        |ix, _, _| {
+            div()
+                .size_6()
+                .p_1()
+                .child(div().size_full().rounded_full().bg(rgb(COLORS[ix].1)))
+        },
+        move |ix, _, cx| set_color(*ix, cx),
+    )
+```
+
+The row is one stop for `↑` and `↓`, which highlight the current value, or the
+first choice; a menu that opens on its checked item opens on it. `←` and `→`
+move the highlight in the order the choices are drawn, so they follow a
+right-to-left layout. Past the last choice, they do what they do on any row. A
+screen reader reads the row as a group with the palette's name, and each choice
+as a radio item.
+
 ### Keyboard Shortcuts
 
 Menu items automatically display keyboard shortcuts if they're bound to actions:
@@ -536,7 +571,7 @@ Button::new("settings")
 | ----------------- | --------------------------------- |
 | `↑` / `↓`         | Navigate menu items               |
 | `Home` / `End`    | Go to the first or last menu item |
-| `←` / `→`         | Navigate submenus                 |
+| `←` / `→`         | Navigate a palette and submenus   |
 | `Enter` / `Space` | Activate menu item                |
 | `Escape`          | Close menu                        |
 | `Tab`             | Close menu and focus next element |

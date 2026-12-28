@@ -19,6 +19,9 @@ pub(crate) struct MenuItemElement {
     disabled: bool,
     danger: bool,
     selected: bool,
+    /// Whether the row lights up under the pointer. A row of choices lights
+    /// up the choice instead.
+    hover_band: bool,
     checked: Option<bool>,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
@@ -38,6 +41,7 @@ impl MenuItemElement {
             disabled: false,
             danger: false,
             selected: false,
+            hover_band: true,
             checked: None,
             on_click: None,
             on_hover: None,
@@ -68,6 +72,18 @@ impl MenuItemElement {
     /// Set the accessible label for the menu item.
     pub(crate) fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.aria_label = Some(label.into());
+        self
+    }
+
+    /// Set the row's role for assistive technology.
+    pub(crate) fn role(mut self, role: Role) -> Self {
+        self.role = Some(role);
+        self
+    }
+
+    /// Set whether the row lights up under the pointer.
+    pub(crate) fn hover_band(mut self, hover_band: bool) -> Self {
+        self.hover_band = hover_band;
         self
     }
 
@@ -173,7 +189,9 @@ impl RenderOnce for MenuItemElement {
                 // element before registering its group, and that fallback keeps
                 // the pointer's item lit after a key moves the highlight away.
                 this.when(self.danger, |this| this.text_color(cx.theme().danger))
-                    .hover(|this| this.bg(highlight_bg).text_color(highlight_fg))
+                    .when(self.hover_band, |this| {
+                        this.hover(|this| this.bg(highlight_bg).text_color(highlight_fg))
+                    })
                     .when(self.selected, |this| {
                         this.bg(highlight_bg).text_color(highlight_fg)
                     })
