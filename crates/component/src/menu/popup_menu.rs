@@ -995,6 +995,17 @@ impl PopupMenu {
         None
     }
 
+    /// Pointing at another item closes the open submenu: take back the focus
+    /// that the keyboard may have moved into it.
+    fn take_focus_from_submenu(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .active_submenu()
+            .is_some_and(|submenu| submenu.focus_handle(cx).contains_focused(window, cx))
+        {
+            self.focus_handle.focus(window, cx);
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.menu_items.is_empty()
     }
@@ -1619,25 +1630,15 @@ impl PopupMenu {
                 // A disabled row is not an interaction target: selecting it
                 // would open its submenu and let the arrow keys enter it.
                 if *hovered && clickable {
-                    // Pointing elsewhere closes the open submenu; take back
-                    // the focus the keyboard may have moved into it.
-                    if this.selected_index != Some(ix)
-                        && this.active_submenu().is_some_and(|submenu| {
-                            submenu.focus_handle(cx).contains_focused(window, cx)
-                        })
-                    {
-                        this.focus_handle.focus(window, cx);
+                    if this.selected_index != Some(ix) {
+                        this.take_focus_from_submenu(window, cx);
                     }
                     this.selected_index = Some(ix);
                 } else if *hovered {
                     // Pointing at a row that cannot be chosen leaves no row
                     // selected, so Enter cannot activate a row the pointer
                     // has left.
-                    if this.active_submenu().is_some_and(|submenu| {
-                        submenu.focus_handle(cx).contains_focused(window, cx)
-                    }) {
-                        this.focus_handle.focus(window, cx);
-                    }
+                    this.take_focus_from_submenu(window, cx);
                     this.selected_index = None;
                 } else if !is_submenu
                     && this.selected_index == Some(ix)
