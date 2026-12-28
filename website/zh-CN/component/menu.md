@@ -266,6 +266,33 @@ menu.item(
 )
 ```
 
+### 调色板
+
+调色板是一行并排的选项，例如颜色色块。为每个选项提供名称以及是否已勾选。`render` 绘制指定索引的选项，并得知该选项是否高亮；菜单不会为整行绘制高亮，也不会在选项之间留出间距。`on_click` 接收被选中选项的索引，随后菜单关闭。
+
+```rust
+const COLORS: [(&str, u32); 3] = [("Red", 0xef4444), ("Green", 0x22c55e), ("Blue", 0x3b82f6)];
+
+menu.menu("Rename…", Box::new(Rename))
+    .separator()
+    .palette(
+        "Color",
+        COLORS.iter().enumerate().map(|(ix, (name, _))| (*name, ix == current)),
+        |ix, highlighted, _, cx| {
+            div()
+                .size_6()
+                .p_1()
+                .rounded_full()
+                .border_2()
+                .when(highlighted, |this| this.border_color(cx.theme().ring))
+                .child(div().size_full().rounded_full().bg(rgb(COLORS[ix].1)))
+        },
+        move |ix, _, cx| set_color(ix, cx),
+    )
+```
+
+`↑` 和 `↓` 把整行当作一个菜单项，并高亮已勾选的选项，没有则高亮第一个。`←` 和 `→` 按选项的绘制顺序移动高亮，因此在从右到左的布局中方向随之镜像。越过最后一个选项后，它们会像在其他菜单项上一样打开或离开子菜单。指针会高亮其下方的选项。屏幕阅读器把整行读作以调色板名称命名的分组，把每个选项读作带有自身名称的单选菜单项。
+
 ### 键盘快捷键
 
 ```rust
@@ -491,7 +518,7 @@ Button::new("settings")
 | --- | --- |
 | `↑` / `↓` | 在菜单项之间移动 |
 | `Home` / `End` | 移到第一个或最后一个菜单项 |
-| `←` / `→` | 在子菜单之间移动 |
+| `←` / `→` | 在调色板的选项和子菜单之间移动 |
 | `Enter` / `Space` | 激活当前菜单项 |
 | `Escape` | 关闭菜单 |
 | `Tab` | 关闭菜单并聚焦下一个元素 |
