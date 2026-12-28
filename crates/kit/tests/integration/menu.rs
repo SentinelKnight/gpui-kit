@@ -1887,3 +1887,311 @@ fn a_menu_bar_menu_opens_afresh_after_moving_away(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+const COLORS: [&str; 4] = ["Red", "Green", "Blue", "Gray"];
+
+/// A menu with a command, a row of colors and a submenu with another row.
+/// `picked` holds the last color picked from either row, and `passed_right`
+/// whether a Right reached the element around the menu's trigger.
+struct Colors {
+    current: Option<usize>,
+    disabled: &'static [usize],
+    picked: Rc<Cell<Option<usize>>>,
+    passed_right: Rc<Cell<bool>>,
+}
+impl Render for Colors {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (current, disabled) = (self.current, self.disabled);
+        let picked = self.picked.clone();
+        let palette = move |menu: PopupMenu, picked: Rc<Cell<Option<usize>>>| {
+            menu.palette(
+                "Color",
+                COLORS.iter().enumerate().map(|(ix, name)| {
+                    let picked = picked.clone();
+                    PopupMenuItem::element(|_, _| div().size(px(20.)))
+                        .accessibility_label(*name)
+                        .checked(Some(ix) == current)
+                        .disabled(disabled.contains(&ix))
+                        .on_click(move |_, _, _| picked.set(Some(ix)))
+                }),
+            )
+        };
+        let passed_right = self.passed_right.clone();
+        div()
+            .size_full()
+            .on_action(move |_: &gpui_kit::base::actions::SelectRight, _, _| passed_right.set(true))
+            .child(
+                Button::new("colors")
+                    .label("Colors")
+                    .dropdown_menu(move |menu, window, cx| {
+                        let inner = picked.clone();
+                        palette(menu.menu("Save", Box::new(Save)), picked.clone()).submenu(
+                            "More",
+                            window,
+                            cx,
+                            move |menu, _, _| palette(menu, inner.clone()),
+                        )
+                    }),
+            )
+    }
+}
+
+/// Open the menu of [`Colors`], with the colors at `disabled` disabled in
+/// each row.
+fn open_colors(
+    cx: &mut TestAppContext,
+    current: Option<usize>,
+    disabled: &'static [usize],
+) -> (AnyWindowHandle, Rc<Cell<Option<usize>>>, Rc<Cell<bool>>) {
+    cx.update(gpui_kit::init);
+    let picked = Rc::new(Cell::new(None));
+    let passed_right = Rc::new(Cell::new(false));
+    let (handle, _) = common::open_window(cx, Some(size(px(640.), px(480.))), |_, cx| {
+        cx.new(|_| Colors {
+            current,
+            disabled,
+            picked: picked.clone(),
+            passed_right: passed_right.clone(),
+        })
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("colors", cx);
+    })
+    .unwrap();
+    (handle.into(), picked, passed_right)
+}
+
+/// Which items of the menu's palette of colors are highlighted.
+fn highlighted_colors(window: &mut Window) -> Vec<bool> {
+    let menu = window.within("popup-menu");
+    (0..COLORS.len())
+        .map(|ix| menu.find(("item", ix)).selected() == Some(true))
+        .collect()
+}
+
+/// The keyboard reaches a palette as one row, then Left and Right move across
+/// it and Enter activates the item they reached.
+#[gpui_kit::test]
+fn the_arrow_keys_move_across_a_palette_and_enter_picks(cx: &mut TestAppContext) {
+    let (handle, picked, _) = open_colors(cx, None, &[]);
+    cx.update_window(handle, |_, window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        assert_eq!(highlighted_colors(window), [true, false, false, false]);
+        assert_eq!(
+            window.within("popup-menu").find(1usize).selected(),
+            Some(false),
+            "the row draws no highlight of its own"
+        );
+        window.press("right", cx);
+        window.press("right", cx);
+        window.press("left", cx);
+        assert_eq!(highlighted_colors(window), [false, true, false, false]);
+    })
+    .unwrap();
+    press_context_menu_key(handle, "enter", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(picked.get(), Some(1));
+        assert!(window.try_find("popup-menu").is_none());
+    })
+    .unwrap();
+}
+
+/// A menu that opens on its current value opens on a palette's value, and
+/// the keyboard comes back to the value after it leaves the row, so the arrow
+/// keys move from the current value.
+#[gpui_kit::test]
+fn a_menu_opens_on_its_palette_value_and_the_keyboard_returns_to_it(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_colors(cx, Some(2), &[]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(highlighted_colors(window), [false, false, true, false]);
+
+        window.press("right", cx);
+        window.press("up", cx);
+        window.press("down", cx);
+        assert_eq!(highlighted_colors(window), [false, false, true, false]);
+    })
+    .unwrap();
+}
+
+/// The pointer highlights the item under it. Away from the items, on the
+/// row's padding, it leaves no item and no other row selected, as on a row
+/// that cannot be chosen, so Enter cannot activate an item the pointer has
+/// left. A click activates an item and closes the menu.
+#[gpui_kit::test]
+fn the_pointer_highlights_and_a_click_picks_a_palette_item(cx: &mut TestAppContext) {
+    let (handle, picked, _) = open_colors(cx, Some(2), &[]);
+    cx.update_window(handle, |_, window, cx| {
+        let row = window.within("popup-menu").find(1usize).bounds();
+        let to_padding = |window: &mut Window, cx: &mut App| {
+            let position = point(row.right() - px(2.), row.center().y);
+            let event = MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers: Default::default(),
+            };
+            window.dispatch_event(event.to_platform_input(), cx);
+            window.render_frame(cx);
+        };
+        window.press("up", cx);
+        to_padding(window, cx);
+        assert_eq!(
+            window.within("popup-menu").find(0usize).selected(),
+            Some(false)
+        );
+
+        window.within("popup-menu").hover(("item", 3usize), cx);
+        assert_eq!(highlighted_colors(window), [false, false, false, true]);
+
+        let last = window.within("popup-menu").find(("item", 3usize)).bounds();
+        assert!(
+            last.right() + px(4.) < row.right(),
+            "the row has room past its items"
+        );
+        to_padding(window, cx);
+        assert_eq!(highlighted_colors(window), [false; 4]);
+
+        window.within("popup-menu").click(("item", 1usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(picked.get(), Some(1));
+        assert!(window.try_find("popup-menu").is_none());
+    })
+    .unwrap();
+}
+
+/// A disabled item cannot be picked: the menu does not open on it, the keys
+/// reach the row on the first enabled item, and Left and Right pass over it.
+/// The pointer on it leaves no item selected, as on a disabled row, so Enter
+/// activates nothing. A row with no enabled item is disabled.
+#[gpui_kit::test]
+fn a_disabled_palette_item_is_passed_over(cx: &mut TestAppContext) {
+    let (handle, picked, _) = open_colors(cx, Some(1), &[1]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(highlighted_colors(window), [false; 4]);
+        window.press("down", cx);
+        window.press("down", cx);
+        assert_eq!(highlighted_colors(window), [true, false, false, false]);
+        window.press("right", cx);
+        assert_eq!(highlighted_colors(window), [false, false, true, false]);
+        window.press("left", cx);
+        assert_eq!(highlighted_colors(window), [true, false, false, false]);
+
+        window.within("popup-menu").hover(("item", 1usize), cx);
+        assert_eq!(highlighted_colors(window), [false; 4]);
+    })
+    .unwrap();
+    press_context_menu_key(handle, "enter", cx);
+    assert_eq!(picked.get(), None);
+
+    let (handle, _, _) = open_colors(cx, None, &[0, 1, 2, 3]);
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(
+            window.within("popup-menu").find(1usize).disabled(),
+            Some(true)
+        );
+    })
+    .unwrap();
+}
+
+/// Right to left, the items are drawn from the right, so Left moves to the
+/// next one.
+#[gpui_kit::test]
+fn left_and_right_follow_a_right_to_left_palette(cx: &mut TestAppContext) {
+    let (handle, picked, _) = open_colors(cx, Some(1), &[]);
+    cx.update_window(handle, |_, window, cx| {
+        gpui_kit::base::LayoutDirection::set_global(gpui_kit::base::LayoutDirection::Rtl, cx);
+        window.render_frame(cx);
+        window.press("left", cx);
+        window.press("left", cx);
+        window.press("right", cx);
+        assert_eq!(highlighted_colors(window), [false, false, true, false]);
+    })
+    .unwrap();
+    press_context_menu_key(handle, "enter", cx);
+    assert_eq!(picked.get(), Some(2));
+}
+
+/// Past the first item of a palette in a submenu, Left goes back to the parent
+/// menu, as from any other row of the submenu.
+#[gpui_kit::test]
+fn left_past_a_submenu_palette_returns_to_the_parent(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_colors(cx, None, &[]);
+    cx.update_window(handle, |_, window, cx| {
+        window.press("up", cx);
+        window.press("right", cx);
+        window.render_frame(cx);
+        let submenu = |window: &mut Window| window.within("submenu").find("popup-menu").focused();
+        assert_eq!(submenu(window), Some(true));
+        let highlighted = |window: &mut Window| {
+            let menu = window.within("submenu");
+            (0..COLORS.len())
+                .map(|ix| menu.find(("item", ix)).selected() == Some(true))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(highlighted(window), [true, false, false, false]);
+
+        window.press("right", cx);
+        window.press("left", cx);
+        assert_eq!(highlighted(window), [true, false, false, false]);
+        assert_eq!(submenu(window), Some(true), "Left moved within the row");
+
+        window.press("left", cx);
+        window.render_frame(cx);
+        assert_eq!(submenu(window), Some(false), "Left left the row");
+    })
+    .unwrap();
+}
+
+/// Right moves within a palette, and past its last item goes on as from any
+/// other row: the key reaches the element around the menu, which is how a
+/// menu bar moves to its next menu.
+#[gpui_kit::test]
+fn right_past_the_last_palette_item_goes_on(cx: &mut TestAppContext) {
+    let (handle, _, passed_right) = open_colors(cx, Some(2), &[]);
+    cx.update_window(handle, |_, window, cx| {
+        window.press("right", cx);
+        assert_eq!(highlighted_colors(window), [false, false, false, true]);
+        assert!(!passed_right.get(), "Right moved within the row");
+
+        window.press("right", cx);
+        assert_eq!(highlighted_colors(window), [false, false, false, true]);
+        assert!(passed_right.get(), "Right went on past the last item");
+    })
+    .unwrap();
+}
+
+/// Pointing at a palette closes a submenu that the keyboard entered, and
+/// takes the focus back, so the keys reach the palette.
+#[gpui_kit::test]
+fn pointing_at_a_palette_takes_the_focus_back_from_a_submenu(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_colors(cx, None, &[]);
+    cx.update_window(handle, |_, window, cx| {
+        window.press("up", cx);
+        window.press("right", cx);
+        window.render_frame(cx);
+        window.within(1usize).hover(("item", 2usize), cx);
+        window.press("left", cx);
+        assert_eq!(highlighted_colors(window), [false, true, false, false]);
+    })
+    .unwrap();
+}
+
+/// Typing the start of a palette's name selects the row, on its first
+/// enabled item when no item is checked.
+#[gpui_kit::test]
+fn typing_the_name_selects_a_palette_on_its_first_enabled_item(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_colors(cx, None, &[0]);
+    cx.update_window(handle, |_, window, cx| {
+        window.press("c", cx);
+        assert_eq!(highlighted_colors(window), [false, true, false, false]);
+    })
+    .unwrap();
+}
